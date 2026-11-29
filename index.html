@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Simulador de capacidade · Semalo Matriz</title>
+<style>
+  :root{--bg:#070F1F;--card:#0C1830;--borda:#1E3252;--tx:#F7FAFF;--dim:#AAB8CC;--ciano:#61D9FF;--lar:#F88000}
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 600px at 50% -10%,#122A4D 0%,var(--bg) 55%);color:var(--tx);
+       font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:900px;margin:0 auto;padding:64px 22px 48px}
+  .selo{display:inline-block;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--ciano);border:1px solid #1E3A5F;
+        border-radius:999px;padding:6px 14px;margin-bottom:22px}
+  h1{font-size:clamp(26px,5vw,40px);line-height:1.12;margin:0 0 12px;letter-spacing:.01em}
+  h1 span{color:var(--ciano)}
+  p.lead{color:var(--dim);font-size:16px;line-height:1.6;margin:0 0 34px;max-width:640px}
+  .cards{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  a.card{display:block;background:var(--card);border:1px solid var(--borda);border-radius:16px;padding:22px 22px 20px;
+         text-decoration:none;color:var(--tx);transition:border-color .15s,transform .15s}
+  a.card:hover{border-color:var(--ciano);transform:translateY(-2px)}
+  a.card b{display:block;font-size:18px;margin-bottom:8px}
+  a.card small{display:block;color:var(--dim);font-size:13.5px;line-height:1.55}
+  .seta{display:inline-block;margin-top:14px;color:var(--ciano);font-size:13px;font-weight:700}
+  .nota{margin-top:34px;border-top:1px solid #16263F;padding-top:18px;color:#7C8CA6;font-size:12.5px;line-height:1.6}
+  footer{margin-top:36px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:#5F718C;font-size:11.5px;
+         letter-spacing:.14em;text-transform:uppercase}
+  @media(max-width:640px){.cards{grid-template-columns:1fr}.wrap{padding:44px 18px 32px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="selo">Semalo · PCP Matriz</div>
+  <h1>Simulador de capacidade <span>da fábrica</span></h1>
+  <p class="lead">Motor de eventos discretos com o parque real, o calendário e as taxas de embalagem da Matriz.
+     Cada máquina é um recurso próprio: a fila, a utilização e o gargalo saem da simulação, não de uma conta média.</p>
+
+  <div class="cards">
+    <a class="card" href="projecao_2027.html">
+      <b>Projeção 2027</b>
+      <small>Plano de produção mês a mês (Plano Produção SKU), 12 rodadas com seletor de período, de jan a dez/2027.</small>
+      <span class="seta">Abrir simulador →</span>
+    </a>
+    <a class="card" href="calibracao_out2026.html">
+      <b>Calibração out/2026</b>
+      <small>O mês fechado do Controle Industrial: o modelo reproduz 1.176 t de 1.182 t, dentro de 2% por linha.</small>
+      <span class="seta">Abrir calibração →</span>
+    </a>
+  </div>
+
+  <p class="nota">Números internos de produção (tonelagem, nº de máquinas, vazões). Não indexado em buscadores.
+     Cada rodada é determinística: a mesma semente dá o mesmo resultado.</p>
+
+  <footer><span>Semalo · PCP</span><span>Revoluzzione</span></footer>
+</div>
+</body>
+</html>
