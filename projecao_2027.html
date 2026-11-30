@@ -13,8 +13,8 @@
  button{background:var(--lar);color:#0C1830;border:0;border-radius:9px;padding:10px 18px;font-weight:800;font-size:14px;cursor:pointer;font-family:inherit}
  button.sec{background:var(--card);color:var(--tx);border:1px solid #2A3E60;font-weight:600}
  button:hover{filter:brightness(1.1)}
- select,input[type=number]{background:var(--card);color:var(--tx);border:1px solid #2A3E60;border-radius:7px;padding:8px 10px;font-size:13px;font-family:inherit}
- input[type=number]{width:100%}
+ select,input[type=number],input[type=text]{background:var(--card);color:var(--tx);border:1px solid #2A3E60;border-radius:7px;padding:8px 10px;font-size:13px;font-family:inherit}
+ input[type=number],input[type=text]{width:100%}
  input[type=range]{flex:1;min-width:160px;accent-color:var(--ciano);height:22px}
  .lbl{color:var(--dim);font-size:10.5px;text-transform:uppercase;letter-spacing:.09em}
  .cards{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:14px}
@@ -120,7 +120,7 @@
 
 <section class="aba" id="aba-editor">
   <div class="ed">
-    <div class="panel"><div class="ptitle"><span>Blocos da fábrica — arraste para posicionar, clique para editar</span><span><button class="sec" id="btn-restaurar">Restaurar original</button></span></div>
+    <div class="panel"><div class="ptitle"><span>Blocos da fábrica — arraste para posicionar, clique para editar o nome, os parâmetros ou inserir uma etapa</span><span><button class="sec" id="btn-restaurar">Restaurar original</button></span></div>
       <div class="edcanvas" id="ed-wrap"><canvas id="cv-ed"></canvas></div>
     </div>
     <div class="panel form" id="ed-form"><div class="ptitle"><span>Parâmetros</span></div><div class="nota">Clique num bloco.</div></div>
@@ -432,8 +432,15 @@
       const g = { id: gid, etapa: us[0].etapa, fisica: f.id, unidades: us.map(u => u.id), rec: new Recurso(env, gid, us.map(u => u.id)), vazao: us[0].vazao_kg_h, kg: 0 };
       G[gid] = g; f.grupos[gid] = g; f.ordemGrupos.push(gid);
     }
+    // ordem em que as etapas aparecem no desenho: a da rota (a mesma que o motor segue),
+    // assim uma etapa inserida no editor de blocos entra na posição certa.
     const ETAPA_ORD = { extrusao: 0, empacotamento: 1, enfardamento: 2, encaixotamento: 3 };
-    for (const f of Object.values(F)) f.ordemGrupos.sort((a, b) => ETAPA_ORD[G[a].etapa] - ETAPA_ORD[G[b].etapa]);
+    const ORDEM_ET = {};
+    for (const r of Object.values(modelo.rotas || {})) (r.etapas || []).forEach((e, i) => {
+      if (ORDEM_ET[e.etapa] == null) ORDEM_ET[e.etapa] = i;
+    });
+    const ordemEtapa = e => (ORDEM_ET[e] != null ? ORDEM_ET[e] : ETAPA_ORD[e] != null ? ETAPA_ORD[e] : 99);
+    for (const f of Object.values(F)) f.ordemGrupos.sort((a, b) => ordemEtapa(G[a].etapa) - ordemEtapa(G[b].etapa));
     const silos = {}, equipes = {};
     for (const r of modelo.recursos) {
       if (r.tipo === 'buffer') silos[r.fisica] = new Silo(env, r.capacidade_kg);
@@ -483,6 +490,8 @@
         const peso = SK[sku] && SK[sku].peso_cx;
         if (b > 0 && peso > 0) return b * 60 * peso;
       }
+      // etapa criada no editor de blocos: usa a vazão própria do grupo quando existe
+      if (g.etapa !== 'empacotamento' && g.vazao > 0) return g.vazao;
       return taxaEmb(sku, g.fisica);
     }
 
@@ -875,6 +884,11 @@
   const COR_EST = ['#41557A', '#3DD68C', '#F88000', '#E4572E', '#E4572E', '#26385C'];
   const NOME_EST = ['ociosa', 'rodando', 'setup', 'bloqueada', 'parada', 'fora do turno'];
   const NOME_ETAPA = { extrusao: 'Processo', silo: 'Silo', empacotamento: 'Empacotadeiras', enfardamento: 'Enfardadeiras', encaixotamento: 'Encaixotadeira', expedicao: 'Expedição' };
+  // edições de estrutura feitas no editor de blocos: nomes e etapas inseridas.
+  // Ficam fora de M para sobreviver à troca de período (que recria M a partir de ORIG).
+  const EDIT = { nomes: {}, inseridas: [] };
+  const nomeEtapa = e => (M.editor && M.editor.nomes && M.editor.nomes[e]) || NOME_ETAPA[e] || e;
+  const customDe = e => EDIT.inseridas.find(x => x.id === e) || null;
   const DOW = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 
   // ============================================================== simulação
@@ -889,7 +903,7 @@
   function trocarMes(id) {
     if (!MESES || !PACOTE.modelos[id]) return;
     const taxa = (M.processos && M.processos.taxa_embalagem) || 'bpm';
-    S.mes = id; ORIG = PACOTE.modelos[id]; M = clone(ORIG);
+    S.mes = id; ORIG = PACOTE.modelos[id]; M = clone(ORIG); aplicarEdicoes(M);
     M.processos.taxa_embalagem = taxa;
     if ($('taxa')) $('taxa').value = taxa;
     FIS = Object.keys(ORIG.fisicas);
@@ -1005,7 +1019,7 @@
     const p = tot > 0 ? Math.min(1, kx / tot) : 0;
     if (p > 0) { rr(ctx, x, y + 58, Math.max(6, w * p), 6, 3); ctx.fillStyle = COR[f]; ctx.fill(); }
   }
-  const rotuloGrupo = g => g.etapa === 'empacotamento' ? 'Empacotadeiras' : g.etapa === 'enfardamento' ? 'Enfardadeiras' : 'Encaixot.';
+  const rotuloGrupo = g => nomeEtapa(g.etapa);
 
   function desenharFabrica() {
     const c = $('cv-fab'), W = c.clientWidth || (c.parentElement.clientWidth - 32), k = S.i;
@@ -1102,7 +1116,7 @@
     $('k-maq').textContent = `${ativos(k).on} / ${S.nMaq}`; $('k-maq2').textContent = `processos rodando: ${proc}/${FIS.length}`;
     $('k-atd').textContent = pc(K.fabrica.atendimento); $('k-atd2').textContent = `backlog no fim: ${tn(K.fabrica.backlog_kg)}`;
     const g = K.fabrica.gargalo;
-    $('k-gar').textContent = `${ORIG.fisicas[g.fisica].nome} · ${NOME_ETAPA[g.etapa]}`; $('k-gar2').textContent = `${pc(g.util_disponivel)} do tempo disponível ocupado`;
+    $('k-gar').textContent = `${ORIG.fisicas[g.fisica].nome} · ${nomeEtapa(g.etapa)}`; $('k-gar2').textContent = `${pc(g.util_disponivel)} do tempo disponível ocupado`;
     $('seek').value = k;
   }
 
@@ -1130,14 +1144,19 @@
 
   // ============================================================== editor de blocos
   const BW = 156, BH = 64;
+  /** ordem das etapas da linha vem da rota do modelo — é a mesma que o motor executa.
+   *  Etapa inserida no editor entra na rota, então aparece no desenho sem lista fixa. */
+  function etapasDaLinha(f) {
+    const r = Object.values(M.rotas || {}).find(r => r.fisica === f);
+    const out = [];
+    for (const e of (r && r.etapas) || []) if (e.etapa && out.indexOf(e.etapa) < 0) out.push(e.etapa);
+    return out;
+  }
   function blocos() {
     const out = [];
+    M.layout = M.layout || {};
     FIS.forEach((f, li) => {
-      const etapas = ['extrusao', 'silo'];
-      for (const r of M.recursos) if (r.fisica === f && r.tipo === 'maquina' && !etapas.includes(r.etapa)) etapas.push(r.etapa);
-      etapas.sort((a, b) => ['extrusao', 'silo', 'empacotamento', 'enfardamento', 'encaixotamento'].indexOf(a) - ['extrusao', 'silo', 'empacotamento', 'enfardamento', 'encaixotamento'].indexOf(b));
-      etapas.push('expedicao');
-      etapas.forEach((e, j) => {
+      etapasDaLinha(f).forEach((e, j) => {
         const key = f + ':' + e;
         if (!M.layout[key]) M.layout[key] = { x: 30 + j * 180, y: 30 + li * 110 };
         out.push({ key, f, etapa: e, pos: M.layout[key] });
@@ -1159,15 +1178,18 @@
     }
     if (b.etapa === 'silo') return ['Silo / pulmão', f0(siloDe(f).capacidade_kg) + ' kg', ''];
     if (b.etapa === 'expedicao') return ['Expedição', S.res ? tn(S.res.kpis.fisicas[f].kg_expedido) + ' no mês' : '', ''];
-    const n = grupoDe(f, b.etapa).length, eq = equipeDe(f);
+    const n = grupoDe(f, b.etapa).length, eq = equipeDe(f), cx = customDe(b.etapa);
+    if (cx) return [nomeEtapa(b.etapa), `${n} máquina${n > 1 ? 's' : ''}`, cx.vazao > 0 ? `${f0(cx.vazao)} kg/h por máquina` : 'taxa da embalagem'];
     if (b.etapa === 'enfardamento') {
       const bpm = (M.processos.enfardamento_bpm || {})[f];
-      return [NOME_ETAPA[b.etapa], `${n} máquina${n > 1 ? 's' : ''}`, bpm > 0 ? `${f1(bpm)} fardos/min` : 'mesma taxa da embalagem'];
+      return [nomeEtapa(b.etapa), `${n} máquina${n > 1 ? 's' : ''}`, bpm > 0 ? `${f1(bpm)} fardos/min` : 'mesma taxa da embalagem'];
     }
-    return [NOME_ETAPA[b.etapa], `${n} máquina${n > 1 ? 's' : ''}`, b.etapa === 'empacotamento' && eq ? `${eq.pessoas} pessoas · ${eq.pessoas_por_maquina}/máq.` : ''];
+    return [nomeEtapa(b.etapa), `${n} máquina${n > 1 ? 's' : ''}`, b.etapa === 'empacotamento' && eq ? `${eq.pessoas} pessoas · ${eq.pessoas_por_maquina}/máq.` : ''];
   }
   function modificado(b) {
     const f = b.f, o = { recursos: ORIG.recursos, calendario: ORIG.calendario, processos: ORIG.processos };
+    const cx = customDe(b.etapa);
+    if (cx) { const u = grupoDe(f, b.etapa)[0]; return grupoDe(f, b.etapa).length !== cx.n || (u ? u.vazao_kg_h !== cx.vazao : false); }
     if (b.etapa === 'extrusao') return JSON.stringify(procDe(f).vazao_kg_h) !== JSON.stringify(o.recursos.find(r => r.tipo === 'processo' && r.fisica === f).vazao_kg_h) ||
       M.calendario.linhas[f].horas_dia !== o.calendario.linhas[f].horas_dia || paradasH(M, f) !== paradasH(ORIG, f) || M.processos.setup_min[f] !== o.processos.setup_min[f];
     if (b.etapa === 'silo') return siloDe(f).capacidade_kg !== o.recursos.find(r => r.tipo === 'buffer' && r.fisica === f).capacidade_kg;
@@ -1213,11 +1235,16 @@
   function campo(id, rot, val, mod, extra) {
     return `<label for="${id}" class="${mod ? 'mod' : ''}">${esc(rot)}${mod ? ' · alterado' : ''}</label>` + (extra || `<input type="number" id="${id}" value="${val}" step="any" min="0">`);
   }
+  function formVazio() {
+    $('ed-form').innerHTML = '<div class="ptitle"><span>Parâmetros</span></div><div class="nota">Clique num bloco.</div>';
+  }
   function abrirForm(key) {
     S.sel = key; desenharEditor();
     const [f, etapa] = key.split(':'), el = $('ed-form');
     const O = { proc: ORIG.recursos.find(r => r.tipo === 'processo' && r.fisica === f), cal: ORIG.calendario.linhas[f] };
-    let h = `<div class="ptitle"><span>${esc(ORIG.fisicas[f].nome)} · ${esc(NOME_ETAPA[etapa])}</span></div>`;
+    const cx = customDe(etapa);
+    let h = `<div class="ptitle"><span>${esc(ORIG.fisicas[f].nome)} · ${esc(nomeEtapa(etapa))}</span></div>`;
+    h += `<label for="nm">Nome da etapa</label><input type="text" id="nm" value="${esc(nomeEtapa(etapa))}">`;
     if (etapa === 'extrusao') {
       const p = procDe(f), cal = M.calendario.linhas[f];
       for (const [l, v] of Object.entries(p.vazao_kg_h)) h += campo('vz_' + l, `Vazão ${l} (kg/h)`, +v.toFixed(2), v !== O.proc.vazao_kg_h[l]);
@@ -1230,6 +1257,11 @@
       h += campo('cap', 'Capacidade (kg)', s.capacidade_kg, s.capacidade_kg !== s0.capacidade_kg) + `<p class="nota">Fonte: ${esc(s0.fonte)}</p>`;
     } else if (etapa === 'expedicao') {
       h += '<p class="nota">Ponto de saída: conta o kg que terminou todas as etapas.</p>';
+    } else if (cx) {
+      const n = grupoDe(f, etapa).length;
+      h += campo('n', 'Nº de máquinas', n, n !== cx.n);
+      h += campo('vzm', 'Vazão por máquina (kg/h)', cx.vazao || '', false);
+      h += '<p class="nota">Etapa inserida no editor. Em branco, ela acompanha a taxa de embalagem do SKU.</p>';
     } else {
       const n = grupoDe(f, etapa).length, n0 = ORIG.recursos.filter(r => r.fisica === f && r.etapa === etapa).length;
       h += campo('n', 'Nº de máquinas', n, n !== n0);
@@ -1250,9 +1282,32 @@
         h += `<p class="nota">Vale para as ${n} enfardadeiras da linha. Em branco = a enfardadeira acompanha a taxa da embalagem do SKU (MAX ÷ bolsas × 60 × peso da caixa). Hoje, em fardos/min: ${esc(ex)}.</p>`;
       }
     }
-    if (etapa !== 'expedicao') h += '<p><button id="btn-aplicar">Aplicar e rodar</button></p>';
+    h += '<p><button id="btn-aplicar">Aplicar e rodar</button></p>';
+    const depois = etapa === 'extrusao' ? 'silo' : etapa;
+    h += `<p><button class="sec" id="btn-nova">＋ Inserir etapa ${depois === 'expedicao' ? 'antes da expedição' : 'depois de ' + esc(nomeEtapa(depois))}</button></p>`;
+    if (cx) h += '<p><button class="sec" id="btn-remover">Remover esta etapa</button></p>';
     el.innerHTML = h;
-    const bt = $('btn-aplicar'); if (bt) bt.onclick = () => aplicarForm(f, etapa);
+    $('btn-aplicar').onclick = () => aplicarForm(f, etapa);
+    $('btn-nova').onclick = () => formNovaEtapa(f, etapa);
+    if (cx) $('btn-remover').onclick = () => removerEtapa(cx.id);
+  }
+  function formNovaEtapa(f, ref) {
+    const depois = ref === 'extrusao' ? 'silo' : ref;
+    $('ed-form').innerHTML = '<div class="ptitle"><span>Inserir etapa</span></div>' +
+      `<p class="nota">Linha ${esc(ORIG.fisicas[f].nome)}. A etapa entra ${depois === 'expedicao' ? 'antes da expedição' : 'depois de ' + esc(nomeEtapa(depois))}.</p>` +
+      '<label for="nm">Nome da etapa</label><input type="text" id="nm" placeholder="Ex.: Detector de metais">' +
+      '<label for="n">Nº de máquinas</label><input type="number" id="n" value="1" min="1" step="1">' +
+      '<label for="vzm">Vazão por máquina (kg/h)</label><input type="number" id="vzm" value="" step="any" min="0" placeholder="em branco = taxa da embalagem">' +
+      '<p><button id="btn-criar">Inserir etapa e rodar</button></p>' +
+      '<p><button class="sec" id="btn-cancelar">Cancelar</button></p>';
+    $('btn-cancelar').onclick = () => { S.sel = null; desenharEditor(); formVazio(); };
+    $('btn-criar').onclick = () => {
+      const nome = String($('nm').value || '').trim();
+      if (!nome) { $('nm').focus(); return; }
+      const n = Math.max(1, Math.min(30, Math.round(lerNum('n') || 1))), vz = lerNum('vzm') || 0;
+      const it = inserirEtapa(f, depois, nome, n, vz);
+      simular(() => abrirForm(f + ':' + it.id));
+    };
   }
   const lerNum = id => { const v = parseFloat($(id).value); return isFinite(v) && v >= 0 ? v : null; };
   function setMaquinas(f, etapa, n) {
@@ -1261,8 +1316,79 @@
     M.recursos = M.recursos.filter(r => !(r.fisica === f && r.etapa === etapa && r.tipo === 'maquina'));
     for (let i = 0; i < n; i++) M.recursos.push(Object.assign({}, base, { id: `${base.grupo}_${String(i + 1).padStart(2, '0')}`, nome: base.nome.replace(/\d+$/, String(i + 1)) }));
   }
+  // ---------- estrutura: inserir, renomear e remover etapas
+  let seqEtapa = 0;
+  const slugEtapa = s => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'etapa';
+  function materializar(it, m) {
+    const gid = 'grp_' + it.id;
+    m.recursos = m.recursos.filter(r => r.grupo !== gid);
+    for (let i = 1; i <= it.n; i++) m.recursos.push({
+      id: gid + '_' + String(i).padStart(2, '0'), nome: it.nome + ' ' + i, tipo: 'maquina',
+      fisica: it.fisica, grupo: gid, etapa: it.id, vazao_kg_h: it.vazao || 0,
+      fonte: 'etapa inserida no editor de blocos',
+    });
+    for (const r of Object.values(m.rotas || {})) {
+      if (r.fisica !== it.fisica) continue;
+      r.etapas = (r.etapas || []).filter(e => e.etapa !== it.id);
+      let pos = r.etapas.findIndex(e => e.etapa === it.depois);
+      if (pos < 0) pos = Math.max(0, r.etapas.length - 1);
+      r.etapas.splice(it.depois === 'expedicao' ? pos : pos + 1, 0, { etapa: it.id, grupo: gid });
+    }
+  }
+  function posicionarNova(m, f, it, depois) {
+    m.layout = m.layout || {};
+    const keyNova = f + ':' + it.id, ref = m.layout[f + ':' + depois];
+    if (!ref) { m.layout[keyNova] = { x: 30 + 900, y: 30 }; return; }
+    const antes = depois === 'expedicao';
+    for (const [k, p] of Object.entries(m.layout)) {
+      if (k.indexOf(f + ':') !== 0) continue;
+      if (antes ? p.x >= ref.x - 1 : p.x > ref.x + 1) p.x += 180;
+    }
+    m.layout[keyNova] = { x: antes ? ref.x : ref.x + 180, y: ref.y };
+  }
+  function inserirEtapa(f, depois, nome, n, vazao) {
+    let id = 'inserida_' + slugEtapa(nome);
+    while (M.recursos.some(r => r.etapa === id) || EDIT.inseridas.some(x => x.id === id)) id += '_' + (++seqEtapa);
+    const it = { id, fisica: f, nome, n, vazao, depois, n0: n, v0: vazao };
+    EDIT.inseridas.push(it); EDIT.nomes[id] = nome;
+    M.editor = M.editor || {}; M.editor.nomes = Object.assign({}, EDIT.nomes);
+    materializar(it, M); posicionarNova(M, f, it, depois);
+    return it;
+  }
+  function definirNome(etapa, nome) {
+    EDIT.nomes[etapa] = nome;
+    M.editor = M.editor || {}; M.editor.nomes = Object.assign({}, EDIT.nomes);
+    const cx = customDe(etapa);
+    if (cx) { cx.nome = nome; grupoDe(cx.fisica, etapa).forEach((u, i) => { u.nome = nome + ' ' + (i + 1); }); }
+  }
+  function removerEtapa(id) {
+    const it = customDe(id); if (!it) return;
+    EDIT.inseridas = EDIT.inseridas.filter(x => x.id !== id);
+    delete EDIT.nomes[id];
+    M.recursos = M.recursos.filter(r => r.etapa !== id);
+    for (const r of Object.values(M.rotas || {})) r.etapas = (r.etapas || []).filter(e => e.etapa !== id);
+    if (M.layout) delete M.layout[it.fisica + ':' + id];
+    if (M.editor && M.editor.nomes) delete M.editor.nomes[id];
+    S.sel = null;
+    simular(() => { desenharEditor(); formVazio(); });
+  }
+  /** reaplica as edições de estrutura num modelo recém-clonado (troca de período) */
+  function aplicarEdicoes(m) {
+    m.editor = m.editor || {};
+    m.editor.nomes = Object.assign({}, EDIT.nomes);
+    m.layout = m.layout || {};
+    for (const it of EDIT.inseridas) { materializar(it, m); posicionarNova(m, it.fisica, it, it.depois); }
+  }
   function aplicarForm(f, etapa) {
-    if (etapa === 'extrusao') {
+    const nm = $('nm') ? String($('nm').value || '').trim() : '';
+    if (nm && nm !== nomeEtapa(etapa)) definirNome(etapa, nm);
+    const cx = customDe(etapa);
+    if (cx) {
+      const n = lerNum('n'); if (n >= 1) { setMaquinas(f, etapa, n); cx.n = Math.max(1, Math.min(30, Math.round(n))); }
+      const v = lerNum('vzm'); cx.vazao = v || 0;
+      for (const u of grupoDe(f, etapa)) u.vazao_kg_h = cx.vazao;
+    } else if (etapa === 'extrusao') {
       const p = procDe(f), cal = M.calendario.linhas[f];
       for (const l of Object.keys(p.vazao_kg_h)) { const v = lerNum('vz_' + l); if (v > 0) p.vazao_kg_h[l] = v; }
       const hd = lerNum('hd'); if (hd > 0 && hd <= 24) { const sab = cal.horas_sabado === cal.horas_dia; cal.horas_dia = hd; if (sab) cal.horas_sabado = hd; }
@@ -1270,7 +1396,7 @@
       if (par !== null && base > 0) cal.fator_paradas = par / base;
       const st = lerNum('set'); if (st !== null) M.processos.setup_min[f] = st;
     } else if (etapa === 'silo') { const c = lerNum('cap'); if (c > 0) siloDe(f).capacidade_kg = c; }
-    else {
+    else if (etapa !== 'expedicao') {
       const n = lerNum('n'); if (n >= 1) setMaquinas(f, etapa, n);
       if (etapa === 'empacotamento') { const eq = equipeDe(f), p = lerNum('pes'); if (p >= 1) eq.pessoas = Math.round(p); eq.pessoas_por_maquina = +$('ppm').value; }
       if (etapa === 'encaixotamento') { const v = lerNum('vzm'); if (v > 0) for (const u of grupoDe(f, etapa)) u.vazao_kg_h = v; }
@@ -1288,8 +1414,8 @@
   function renderIndicadores() {
     const K = S.res.kpis, ref = M.referencia || {}, real = S.fonte === M.ordens_fonte.id && ref.realizado_kg;
     const g = K.fabrica.gargalo;
-    let h = `<div class="panel"><div class="ptitle"><span>Gargalo</span><span><button class="sec" id="btn-gargalo">Relatório de gargalo .xlsx</button></span></div><div class="gargalo">Gargalo da fábrica: <b>${esc(g.nome)} › ${esc(NOME_ETAPA[g.etapa])}</b>, ${pc(g.util_disponivel)} do tempo disponível ocupado${g.motivo ? ' (' + esc(g.motivo) + ')' : ''}.<br>`;
-    h += Object.entries(K.fisicas).map(([f, kf]) => `<span class="dim">${esc(kf.nome)}:</span> ${esc(NOME_ETAPA[kf.gargalo.etapa])} ${pc(kf.gargalo.util_disponivel)}`).join(' · ') + '</div>';
+    let h = `<div class="panel"><div class="ptitle"><span>Gargalo</span><span><button class="sec" id="btn-gargalo">Relatório de gargalo .xlsx</button></span></div><div class="gargalo">Gargalo da fábrica: <b>${esc(g.nome)} › ${esc(nomeEtapa(g.etapa))}</b>, ${pc(g.util_disponivel)} do tempo disponível ocupado${g.motivo ? ' (' + esc(g.motivo) + ')' : ''}.<br>`;
+    h += Object.entries(K.fisicas).map(([f, kf]) => `<span class="dim">${esc(kf.nome)}:</span> ${esc(nomeEtapa(kf.gargalo.etapa))} ${pc(kf.gargalo.util_disponivel)}`).join(' · ') + '</div>';
     h += `<p class="nota">Utilização “disponível” = horas ocupadas ÷ horas em que a etapa podia trabalhar (turno, menos paradas no processo). “Horizonte” divide pelas ${f0(K.horizonte_h)} h do mês.</p></div>`;
 
     h += `<div class="panel"><div class="ptitle"><span>Por linha</span></div><div class="rolar"><table><tr><th>Linha</th><th>Ordens</th><th>Expedido</th><th>Atend.</th><th>Backlog</th><th>Espera OP méd.</th><th>p95</th><th>máx.</th><th>Lead time méd.</th>${real ? '<th>Realizado</th><th>Dif.</th>' : ''}<th>Gargalo</th></tr>`;
@@ -1298,7 +1424,7 @@
       h += `<tr><td>${esc(l)}</td><td>${tn(kl.kg_ordens)}</td><td>${tn(kl.kg_expedido)}</td><td>${pc(kl.atendimento)}</td><td>${tn(kl.backlog_kg)}</td>` +
         `<td>${f1(kl.espera_op_min.media / 60)} h</td><td>${f1(kl.espera_op_min.p95 / 60)} h</td><td>${f1(kl.espera_op_min.max / 60)} h</td><td>${f1(kl.lead_time_h.media)} h</td>` +
         (real ? `<td>${tn(ref.realizado_kg[l])}</td><td class="${Math.abs(d) <= 0.02 ? 'pos' : 'neg'}">${(d >= 0 ? '+' : '') + nf1.format(100 * d)}%</td>` : '') +
-        `<td>${esc(NOME_ETAPA[kl.gargalo.etapa])}</td></tr>`;
+        `<td>${esc(nomeEtapa(kl.gargalo.etapa))}</td></tr>`;
     }
     h += `<tr><td><b>Fábrica</b></td><td><b>${tn(K.fabrica.kg_ordens)}</b></td><td><b>${tn(K.fabrica.kg_expedido)}</b></td><td><b>${pc(K.fabrica.atendimento)}</b></td><td><b>${tn(K.fabrica.backlog_kg)}</b></td><td colspan="${real ? 7 : 5}"></td></tr></table></div>`;
     h += '<p class="nota">Espera OP = da liberação da ordem (abertura do turno no dia programado) até o processo começar. Backlog = ordens dos últimos dias que atravessam o fim do mês.</p></div>';
@@ -1306,7 +1432,7 @@
     h += `<div class="panel"><div class="ptitle"><span>Por etapa</span></div><div class="rolar"><table><tr><th>Linha física</th><th>Etapa</th><th>Nº</th><th>Util. horizonte</th><th>Util. disponível</th><th>Espera méd.</th><th>p95</th><th>máx.</th><th>Fila máx.</th><th>kg</th></tr>`;
     for (const [f, kf] of Object.entries(K.fisicas)) for (const [e, ke] of Object.entries(kf.etapas)) {
       const un = e === 'extrusao' ? 'h' : 'min', dv = e === 'extrusao' ? 60 : 1;
-      h += `<tr><td>${esc(kf.nome)}</td><td class="t">${esc(NOME_ETAPA[e])}${ke.equipe ? ` <span class="dim">(${ke.equipe.pessoas} pessoas, ${ke.equipe.pessoas_por_maquina}/máq.)</span>` : ''}</td><td>${ke.n}</td><td>${pc(ke.util_horizonte)}</td><td>${barra(ke.util_disponivel)}</td>` +
+      h += `<tr><td>${esc(kf.nome)}</td><td class="t">${esc(nomeEtapa(e))}${ke.equipe ? ` <span class="dim">(${ke.equipe.pessoas} pessoas, ${ke.equipe.pessoas_por_maquina}/máq.)</span>` : ''}</td><td>${ke.n}</td><td>${pc(ke.util_horizonte)}</td><td>${barra(ke.util_disponivel)}</td>` +
         `<td>${f1(ke.espera_min.media / dv)} ${un}</td><td>${f1(ke.espera_min.p95 / dv)} ${un}</td><td>${f1(ke.espera_min.max / dv)} ${un}</td><td>${ke.fila_max}</td><td>${f0(ke.kg)}</td></tr>`;
     }
     h += '</table></div><p class="nota">Espera no processo = OP aguardando a linha (h). Espera nas máquinas = lote de produto no silo/esteira aguardando máquina livre (min).</p></div>';
@@ -1351,8 +1477,8 @@
       }
       let h = `<div class="panel"><div class="ptitle"><span>A: ${esc(nomeCen(a))} × B: ${esc(nomeCen(b))}</span><span>semente ${A.semente} nas duas</span></div><div class="gargalo">`;
       h += `B expede <b>${tn(Math.abs(dv))} ${dv < 0 ? 'a menos' : dv > 0 ? 'a mais' : '(igual)'}</b> que A (${pc(A.fabrica.atendimento)} → ${pc(B.fabrica.atendimento)} de atendimento).`;
-      if (pior && pior.d > 0.05) h += ` A espera que mais cresce é em <b>${esc(A.fisicas[pior.f].nome)} › ${esc(NOME_ETAPA[pior.e])}</b>: p95 de ${f1(pior.a)} para ${f1(pior.b)} ${pior.e === 'extrusao' ? 'min de OP' : 'min por lote'}.`;
-      h += ` Gargalo: ${esc(A.fabrica.gargalo.nome)} › ${esc(NOME_ETAPA[A.fabrica.gargalo.etapa])} → ${esc(B.fabrica.gargalo.nome)} › ${esc(NOME_ETAPA[B.fabrica.gargalo.etapa])}.</div></div>`;
+      if (pior && pior.d > 0.05) h += ` A espera que mais cresce é em <b>${esc(A.fisicas[pior.f].nome)} › ${esc(nomeEtapa(pior.e))}</b>: p95 de ${f1(pior.a)} para ${f1(pior.b)} ${pior.e === 'extrusao' ? 'min de OP' : 'min por lote'}.`;
+      h += ` Gargalo: ${esc(A.fabrica.gargalo.nome)} › ${esc(nomeEtapa(A.fabrica.gargalo.etapa))} → ${esc(B.fabrica.gargalo.nome)} › ${esc(nomeEtapa(B.fabrica.gargalo.etapa))}.</div></div>`;
       h += `<div class="panel"><div class="ptitle"><span>Volume</span></div><div class="rolar"><table><tr><th>Linha</th><th>Expedido A</th><th>Expedido B</th><th>Δ</th><th>Atend. A</th><th>Atend. B</th><th>Espera OP p95 A</th><th>B</th></tr>`;
       for (const l of Object.keys(A.linhas)) {
         const x = A.linhas[l], y = B.linhas[l];
@@ -1363,7 +1489,7 @@
       for (const f of Object.keys(A.fisicas)) for (const e of Object.keys(A.fisicas[f].etapas)) {
         const x = A.fisicas[f].etapas[e], y = B.fisicas[f].etapas[e]; if (!y) continue;
         const un = e === 'extrusao' ? ' min' : ' min';
-        h += `<tr><td>${esc(A.fisicas[f].nome)} · ${esc(NOME_ETAPA[e])}</td><td>${x.n}</td><td>${y.n}</td><td>${pc(x.util_disponivel)}</td><td>${pc(y.util_disponivel)}</td><td>${delta(100 * x.util_disponivel, 100 * y.util_disponivel, v => nf1.format(v), true)}</td>` +
+        h += `<tr><td>${esc(A.fisicas[f].nome)} · ${esc(nomeEtapa(e))}</td><td>${x.n}</td><td>${y.n}</td><td>${pc(x.util_disponivel)}</td><td>${pc(y.util_disponivel)}</td><td>${delta(100 * x.util_disponivel, 100 * y.util_disponivel, v => nf1.format(v), true)}</td>` +
           `<td>${f1(x.espera_min.p95)}${un}</td><td>${f1(y.espera_min.p95)}${un}</td><td>${x.fila_max}</td><td>${y.fila_max}</td></tr>`;
       }
       h += '</table></div></div>';
@@ -1382,7 +1508,7 @@
           const et = e => { let v = 0, n = ''; for (const kf of Object.values(K.fisicas)) if (kf.etapas[e] && kf.etapas[e].espera_min.p95 >= v) { v = kf.etapas[e].espera_min.p95; n = kf.nome; } return [v, n]; };
           const um = e => Math.max(0, ...Object.values(K.fisicas).filter(kf => kf.etapas[e]).map(kf => kf.etapas[e].util_disponivel));
           const [e1, n1] = et('empacotamento'), [e2, n2] = et('enfardamento');
-          h += `<tr><td>${esc(nomeCen(id))}</td><td>${tn(K.fabrica.kg_expedido)}</td><td>${pc(K.fabrica.atendimento)}</td><td>${tn(K.fabrica.backlog_kg)}</td><td>${f1(ep / 60)} h</td><td>${f1(e1)} min <span class="dim">${esc(n1)}</span></td><td>${f1(e2)} min <span class="dim">${esc(n2)}</span></td><td>${pc(um('empacotamento'))}</td><td>${pc(um('enfardamento'))}</td><td>${esc(K.fabrica.gargalo.nome)} › ${esc(NOME_ETAPA[K.fabrica.gargalo.etapa])}</td></tr>`;
+          h += `<tr><td>${esc(nomeCen(id))}</td><td>${tn(K.fabrica.kg_expedido)}</td><td>${pc(K.fabrica.atendimento)}</td><td>${tn(K.fabrica.backlog_kg)}</td><td>${f1(ep / 60)} h</td><td>${f1(e1)} min <span class="dim">${esc(n1)}</span></td><td>${f1(e2)} min <span class="dim">${esc(n2)}</span></td><td>${pc(um('empacotamento'))}</td><td>${pc(um('enfardamento'))}</td><td>${esc(K.fabrica.gargalo.nome)} › ${esc(nomeEtapa(K.fabrica.gargalo.etapa))}</td></tr>`;
         }
         $('comp').innerHTML = h + '</table></div></div>';
         return;
@@ -1401,7 +1527,7 @@
     h += `<div class="panel"><div class="ptitle"><span>Dados de entrada</span></div><div class="rolar"><table><tr><th>Linha física</th><th style="text-align:left">Vazão (kg/h) e origem</th><th>Regime</th><th>Horas/dia</th><th>Paradas (h/mês)</th><th>Setup (min)</th><th style="text-align:left">Parque</th></tr>`;
     for (const f of FIS) {
       const p = procDe(f), cal = M.calendario.linhas[f];
-      const parque = ['empacotamento', 'enfardamento', 'encaixotamento'].map(e => [e, grupoDe(f, e).length]).filter(x => x[1]).map(([e, n]) => `${n} ${NOME_ETAPA[e].toLowerCase()}`).join(', ');
+      const parque = etapasDaLinha(f).filter(e => e !== 'extrusao' && e !== 'silo' && e !== 'expedicao').map(e => [e, grupoDe(f, e).length]).filter(x => x[1]).map(([e, n]) => `${n} ${nomeEtapa(e).toLowerCase()}`).join(', ');
       h += `<tr><td>${esc(ORIG.fisicas[f].nome)}</td><td class="t">${Object.entries(p.vazao_kg_h).map(([l, v]) => `${esc(l)} ${f1(v)} <span class="dim">(${esc((p.fonte || {})[l] || 'editado')})</span>`).join('<br>')}</td><td>${esc(cal.regime)}</td><td>${f1(cal.horas_dia)}</td><td>${f0(paradasH(M, f))}</td><td>${f0(M.processos.setup_min[f])}</td><td class="t">${esc(parque)}</td></tr>`;
     }
     h += `</table></div><p class="nota">Ordens: ${esc(ordensDe(M, S.fonte).descricao)}. Conversão de unidade única: ${esc(M.processos.conversao)}. ${esc(M.processos.nota_falhas)}.</p></div>`;
@@ -1508,6 +1634,7 @@
       const enf = maqs.filter(r => r.etapa === 'enfardamento').length;
       const enc = maqs.filter(r => r.etapa === 'encaixotamento').length;
       const silo = M.recursos.find(r => r.fisica === fid && r.tipo === 'buffer');
+      const extras = EDIT.inseridas.filter(x => x.fisica === fid).map(x => `${grupoDe(fid, x.id).length} ${x.nome.toLowerCase()}`);
       const linhasSku = LINHAS_SKU[fid] || [];
       const taxas = Object.values(M.skus).filter(s => linhasSku.indexOf(String(s.linha_base || '').toUpperCase()) >= 0 && s.kg_h_bpm > 0 && !/AMOSTRA/i.test(String(s.nome || '')))
         .map(s => s.kg_h_bpm).sort((a, b) => a - b);
@@ -1515,7 +1642,7 @@
       const nEtapas = Object.values(f.produtos).reduce((s, l) => s + l.length, 0);
       const perdas = Object.values(f.produtos).reduce((s, l) => s + l.filter(e => e.perda).length, 0);
       h += `<div class="panel"><div class="ptitle"><span>${esc(f.nome)}</span><span>${nEtapas} etapa(s) · ${perdas} ponto(s) de perda · ` +
-           `${emp} empacotadeira(s)${enf ? ' · ' + enf + ' enfardadeira(s)' : ''}${enc ? ' · ' + enc + ' encaixotadeira(s)' : ''}${silo ? ' · silo ' + f0(silo.capacidade_kg) + ' kg' : ''}</span></div>`;
+           `${emp} empacotadeira(s)${enf ? ' · ' + enf + ' enfardadeira(s)' : ''}${enc ? ' · ' + enc + ' encaixotadeira(s)' : ''}${extras.length ? ' · ' + extras.join(' · ') : ''}${silo ? ' · silo ' + f0(silo.capacidade_kg) + ' kg' : ''}</span></div>`;
       if (proc) h += `<p class="nota">Processo no motor: ${esc(proc.nome)} · ${Object.entries(proc.vazao_kg_h).map(([l, v]) => esc(l) + ' ' + f0(v) + ' kg/h').join(' · ')}` +
         (taxas.length ? ` · BPM das empacotadeiras: ${f0(taxas[0])} a ${f0(taxas[taxas.length - 1])} kg/h por SKU (mediana ${f0(med)})` : '') + '.</p>';
       for (const [produto, etapas] of Object.entries(f.produtos)) {
@@ -1624,13 +1751,13 @@
     const plano = !real && ref.planejado_kg ? ref.planejado_kg : null;
     const resumo = [['Item', 'Valor'], ['Modelo', M.nome], ['Ordens', ordensDe(M, S.fonte).descricao], ['Semente', K.semente], ['Gerado em', new Date().toLocaleString('pt-BR')],
       ['Ordens (kg)', K.fabrica.kg_ordens], ['Expedido (kg)', K.fabrica.kg_expedido], ['Atendimento', K.fabrica.atendimento], ['Backlog (kg)', K.fabrica.backlog_kg],
-      ['Gargalo da fábrica', `${K.fabrica.gargalo.nome} › ${NOME_ETAPA[K.fabrica.gargalo.etapa]}`], ['Utilização do gargalo (disponível)', K.fabrica.gargalo.util_disponivel],
+      ['Gargalo da fábrica', `${K.fabrica.gargalo.nome} › ${nomeEtapa(K.fabrica.gargalo.etapa)}`], ['Utilização do gargalo (disponível)', K.fabrica.gargalo.util_disponivel],
       ['Utilização máxima de máquina', K.fabrica.util_max], ['Pontos incoerentes na linha do tempo', S.coer.incoerentes], ['Pontos testados', S.coer.pontos], ['Eventos', K.eventos]];
     const lin = [['Linha', 'Ordens (kg)', 'Expedido (kg)', 'Atendimento', 'Backlog (kg)', 'Espera OP média (min)', 'Espera OP p95 (min)', 'Espera OP máx. (min)', 'Lead time médio (h)', 'Gargalo', 'Util. gargalo',
       real ? 'Realizado (kg)' : 'Planejado (kg)', real ? 'Dif. vs realizado' : 'Dif. vs planejado']];
     for (const [l, kl] of Object.entries(K.linhas)) {
       const base = real ? ref.realizado_kg[l] : (plano ? plano[l] : null);
-      lin.push([l, kl.kg_ordens, kl.kg_expedido, kl.atendimento, kl.backlog_kg, kl.espera_op_min.media, kl.espera_op_min.p95, kl.espera_op_min.max, kl.lead_time_h.media, NOME_ETAPA[kl.gargalo.etapa], kl.gargalo.util_disponivel,
+      lin.push([l, kl.kg_ordens, kl.kg_expedido, kl.atendimento, kl.backlog_kg, kl.espera_op_min.media, kl.espera_op_min.p95, kl.espera_op_min.max, kl.lead_time_h.media, nomeEtapa(kl.gargalo.etapa), kl.gargalo.util_disponivel,
         base != null ? base : '', base ? (kl.kg_expedido - base) / base : '']);
     }
     const et = [['Linha física', 'Etapa', 'Nº', 'Util. horizonte', 'Util. disponível', 'Espera média (min)', 'Espera p95 (min)', 'Espera máx. (min)', 'Fila máx.', 'Fila média', 'kg']];
@@ -1638,8 +1765,8 @@
     const hr = [['Linha física', ...Motor.ESTADOS.map(e => 'h ' + e), 'Setups', 'Silo máx. (kg)', 'Silo cap. (kg)', 'Bloqueio (% disp.)']];
     for (const [f, kf] of Object.entries(K.fisicas)) {
       for (const [e, ke] of Object.entries(kf.etapas)) {
-        et.push([kf.nome, NOME_ETAPA[e], ke.n, ke.util_horizonte, ke.util_disponivel, ke.espera_min.media, ke.espera_min.p95, ke.espera_min.max, ke.fila_max, ke.fila_media, ke.kg]);
-        for (const m of ke.maquinas) mq.push([kf.nome, NOME_ETAPA[e], m.id, m.horas, m.util_horizonte, m.util_disponivel]);
+        et.push([kf.nome, nomeEtapa(e), ke.n, ke.util_horizonte, ke.util_disponivel, ke.espera_min.media, ke.espera_min.p95, ke.espera_min.max, ke.fila_max, ke.fila_media, ke.kg]);
+        for (const m of ke.maquinas) mq.push([kf.nome, nomeEtapa(e), m.id, m.horas, m.util_horizonte, m.util_disponivel]);
       }
       hr.push([kf.nome, ...Motor.ESTADOS.map(e => kf.horas[e]), kf.n_setups, kf.silo.max_kg, kf.silo.cap_kg, kf.bloqueio_pct]);
     }
@@ -1654,7 +1781,7 @@
   function diagnosticoGargalo() {
     const K = S.res.kpis, g = K.fabrica.gargalo, kf = K.fisicas[g.fisica], e = kf.etapas[g.etapa];
     const p = [];
-    p.push(`Restrição da rodada: ${g.nome} › ${NOME_ETAPA[g.etapa]}, com ${pc(g.util_disponivel)} do tempo disponível ocupado.`);
+    p.push(`Restrição da rodada: ${g.nome} › ${nomeEtapa(g.etapa)}, com ${pc(g.util_disponivel)} do tempo disponível ocupado.`);
     if (g.motivo) p.push(`O motor aponta: ${g.motivo}.`);
     if (kf.bloqueio_pct > 0.02) p.push(`O processo fica ${pc(kf.bloqueio_pct)} do tempo bloqueado por silo cheio, sinal de restrição a jusante (embalagem mais lenta que o processo).`);
     const ocupadas = [];
@@ -1664,7 +1791,7 @@
     const filas = [];
     for (const k of Object.values(K.fisicas)) for (const [et, ke] of Object.entries(k.etapas)) if (ke.fila_max > 0) filas.push([ke.fila_max, k.nome, et, ke.espera_min.p95]);
     filas.sort((a, b) => b[0] - a[0]);
-    if (filas.length) p.push(`Maior fila: ${filas[0][0]} lotes de até 2 min em ${filas[0][1]} › ${NOME_ETAPA[filas[0][2]]}, espera p95 de ${f1(filas[0][3])} min.`);
+    if (filas.length) p.push(`Maior fila: ${filas[0][0]} lotes de até 2 min em ${filas[0][1]} › ${nomeEtapa(filas[0][2])}, espera p95 de ${f1(filas[0][3])} min.`);
     const setupH = Object.values(K.fisicas).reduce((s, k) => s + (k.horas.setup || 0), 0);
     const dispH = Object.values(K.fisicas).reduce((s, k) => s + k.disponivel_h, 0);
     if (setupH > 0) p.push(`Trocas de sabor consomem ${f1(setupH)} h, ${pc(setupH / dispH)} do tempo disponível da fábrica.`);
@@ -1683,7 +1810,7 @@
     const rows = [['Linha física', 'Etapa restritiva', 'Util. disponível', 'Util. horizonte', 'Bloqueio (% disp.)', 'Silo máx. (kg)', 'Silo cap. (kg)', 'Setups', 'h rodando', 'h paradas', 'Fila máx.', 'Espera p95 (min)']];
     for (const k of Object.values(K.fisicas)) {
       const gg = k.gargalo, e = k.etapas[gg.etapa];
-      rows.push([k.nome, NOME_ETAPA[gg.etapa], gg.util_disponivel, e.util_horizonte, k.bloqueio_pct, k.silo.max_kg, k.silo.cap_kg, k.n_setups, k.horas.rodando, k.horas.parada, e.fila_max, e.espera_min.p95]);
+      rows.push([k.nome, nomeEtapa(gg.etapa), gg.util_disponivel, e.util_horizonte, k.bloqueio_pct, k.silo.max_kg, k.silo.cap_kg, k.n_setups, k.horas.rodando, k.horas.parada, e.fila_max, e.espera_min.p95]);
     }
     rows.push([]);
     rows.push(['Diagnóstico']);
@@ -1694,7 +1821,7 @@
     rows.push([]);
     rows.push(['Rodada', M.nome]);
     rows.push(['Ordens', ordensDe(M, S.fonte).descricao]);
-    rows.push(['Gargalo da fábrica', `${g.nome} › ${NOME_ETAPA[g.etapa]}`, g.util_disponivel]);
+    rows.push(['Gargalo da fábrica', `${g.nome} › ${nomeEtapa(g.etapa)}`, g.util_disponivel]);
     rows.push(['Semente', K.semente]);
     return { nome: 'Gargalo', linhas: rows };
   }
@@ -1702,7 +1829,7 @@
   function exportarGargalo() {
     const maquinas = [['Linha física', 'Etapa', 'Máquina', 'Horas ocupada', 'Util. disponível']];
     const lista = [];
-    for (const k of Object.values(S.res.kpis.fisicas)) for (const [et, ke] of Object.entries(k.etapas)) for (const m of ke.maquinas) lista.push([m.util_disponivel, k.nome, NOME_ETAPA[et], m.id, m.horas]);
+    for (const k of Object.values(S.res.kpis.fisicas)) for (const [et, ke] of Object.entries(k.etapas)) for (const m of ke.maquinas) lista.push([m.util_disponivel, k.nome, nomeEtapa(et), m.id, m.horas]);
     lista.sort((a, b) => b[0] - a[0]);
     for (const [util, linha, etapa, id, horas] of lista) maquinas.push([linha, etapa, id, horas, util]);
     return Xlsx.gerar([folhaGargalo(), { nome: 'Máquinas', linhas: maquinas }]);
@@ -1722,7 +1849,7 @@
     return '﻿' + out.join('\n');
   }
   window.__exportarXlsx = exportarXlsx; window.__csv = csvTimeline; window.__gargaloXlsx = exportarGargalo; window.__diagnostico = diagnosticoGargalo;
-  window.__editor = { abrirForm, aplicarForm, get kpis() { return S.res && S.res.kpis; }, get modelo() { return M; } };
+  window.__editor = { abrirForm, aplicarForm, inserirEtapa, removerEtapa, formNovaEtapa, nomeEtapa, blocos, get kpis() { return S.res && S.res.kpis; }, get modelo() { return M; }, get edicoes() { return EDIT; } };
   window.__bpm = { render: renderBpm, aplicar: aplicarBpm };
 
   // ============================================================== eventos
@@ -1750,7 +1877,7 @@
     $('seek').oninput = e => { S.i = +e.target.value; desenhar(); };
     $('vel').onchange = e => { S.vel = +e.target.value; };
     $('btn-comp').onclick = comparar; $('btn-todos').onclick = rodarTodos;
-    $('btn-restaurar').onclick = () => { M = clone(ORIG); S.sel = null; $('ed-form').innerHTML = '<div class="ptitle"><span>Parâmetros</span></div><div class="nota">Clique num bloco.</div>'; simular(() => desenharEditor()); };
+    $('btn-restaurar').onclick = () => { EDIT.nomes = {}; EDIT.inseridas = []; M = clone(ORIG); M.editor = { nomes: {} }; S.sel = null; formVazio(); simular(() => desenharEditor()); };
     document.querySelectorAll('#abas button').forEach(b => b.onclick = () => mostrarAba(b.dataset.aba));
     const cv = $('cv-ed');
     cv.onpointerdown = e => { const p = ponto(e), b = blocoEm(p); if (!b) return; S.drag = { b, dx: p.x - b.pos.x, dy: p.y - b.pos.y, x0: p.x, y0: p.y, moveu: false }; cv.setPointerCapture(e.pointerId); };
