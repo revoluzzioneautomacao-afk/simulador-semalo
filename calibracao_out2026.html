@@ -85,6 +85,7 @@
   <button data-aba="editor">Editor de blocos</button>
   <button data-aba="indicadores">Indicadores</button>
   <button data-aba="cenarios">Cenários</button>
+  <button data-aba="bpm">Cadastro de BPM</button>
   <button data-aba="premissas">Premissas</button>
 </div>
 
@@ -122,6 +123,8 @@
   </div>
   <div id="comp"></div>
 </section>
+
+<section class="aba" id="aba-bpm"><div id="bpm"></div></section>
 
 <section class="aba" id="aba-premissas"><div id="prem"></div></section>
 </div>
@@ -1380,6 +1383,52 @@
     $('prem').innerHTML = h;
   }
 
+  // ============================================================== cadastro de BPM
+  const LINHAS_BPM = ['EXTRUSADOS', 'BATATA', 'PELET', 'TORTILHA', 'MASSINHA', 'PIPOCA'];
+  let filtroBpm = 'TODAS';
+
+  function renderBpm() {
+    const skus = Object.values(M.skus).filter(s => /^\d+$/.test(String(s.cod)) && s.linha_base);
+    const linhas = [...new Set(skus.map(s => s.linha_base))].sort();
+    const lista = skus.filter(s => filtroBpm === 'TODAS' || s.linha_base === filtroBpm)
+      .sort((a, b) => a.linha_base.localeCompare(b.linha_base) || String(a.nome).localeCompare(String(b.nome)));
+    let h = `<div class="panel"><div class="ptitle"><span>BPM por SKU · bolsas/min</span><span>${lista.length} SKU(s)</span></div>`;
+    h += `<p class="nota">BPM = bolsas/min com 3 pessoas; MAX = com 4 pessoas (a 4ª é o enfardadeiro). ` +
+         `kg/h = BPM ou MAX ÷ bolsas × 60 × peso da caixa. Editar aqui muda a taxa usada nas empacotadeiras desta rodada.</p>`;
+    h += `<div class="barra"><span class="lbl">linha</span><select id="bpm-linha">` +
+         ['TODAS', ...linhas].map(l => `<option value="${esc(l)}"${l === filtroBpm ? ' selected' : ''}>${esc(l)}</option>`).join('') +
+         `</select><button id="btn-bpm-aplicar">Aplicar e rodar</button><button class="sec" id="btn-bpm-restaurar">Restaurar cadastro</button></div>`;
+    h += `<div class="rolar"><table><tr><th>Cód</th><th style="text-align:left">Produto</th><th style="text-align:left">Linha</th><th>Bolsas</th><th>Peso (kg/cx)</th><th>BPM 3P</th><th>MAX 4P</th><th>kg/h MAX</th><th>kg/h BPM</th></tr>`;
+    for (const s of lista) {
+      h += `<tr><td>${esc(s.cod)}</td><td class="t">${esc(s.nome)}</td><td class="t">${esc(s.linha_base)}</td>` +
+        `<td><input type="number" step="any" min="0" id="k_${s.cod}_bol" value="${s.bolsas || 0}" style="width:74px"></td>` +
+        `<td><input type="number" step="any" min="0" id="k_${s.cod}_pes" value="${s.peso_cx || 0}" style="width:84px"></td>` +
+        `<td><input type="number" step="any" min="0" id="k_${s.cod}_bpm" value="${s.bpm || 0}" style="width:74px"></td>` +
+        `<td><input type="number" step="any" min="0" id="k_${s.cod}_max" value="${s.max || 0}" style="width:74px"></td>` +
+        `<td>${f0(s.kg_h_max || 0)}</td><td>${f0(s.kg_h_bpm || 0)}</td></tr>`;
+    }
+    h += '</table></div></div>';
+    $('bpm').innerHTML = h;
+    $('bpm-linha').onchange = e => { filtroBpm = e.target.value; renderBpm(); };
+    $('btn-bpm-aplicar').onclick = aplicarBpm;
+    $('btn-bpm-restaurar').onclick = () => { M.skus = clone(ORIG.skus); simular(() => renderBpm()); };
+  }
+
+  function aplicarBpm() {
+    const linhas = Object.values(M.skus).filter(s => /^\d+$/.test(String(s.cod)) && s.linha_base);
+    for (const s of linhas) {
+      const bol = parseFloat(($('k_' + s.cod + '_bol') || {}).value), pes = parseFloat(($('k_' + s.cod + '_pes') || {}).value);
+      const bpm = parseFloat(($('k_' + s.cod + '_bpm') || {}).value), max = parseFloat(($('k_' + s.cod + '_max') || {}).value);
+      if (bol > 0) s.bolsas = bol;
+      if (pes > 0) s.peso_cx = pes;
+      if (bpm >= 0 && isFinite(bpm)) s.bpm = bpm;
+      if (max >= 0 && isFinite(max)) s.max = max;
+      s.kg_h_max = (s.bolsas > 0 && s.max > 0) ? Math.round(s.max / s.bolsas * 60 * s.peso_cx * 1000) / 1000 : s.kg_h_max;
+      s.kg_h_bpm = (s.bolsas > 0 && s.bpm > 0) ? Math.round(s.bpm / s.bolsas * 60 * s.peso_cx * 1000) / 1000 : s.kg_h_bpm;
+    }
+    simular(() => renderBpm());
+  }
+
   // ============================================================== exportar
   function baixar(nome, dados, tipo) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([dados], { type: tipo })); a.download = nome;
@@ -1489,6 +1538,7 @@
   }
   window.__exportarXlsx = exportarXlsx; window.__csv = csvTimeline; window.__gargaloXlsx = exportarGargalo; window.__diagnostico = diagnosticoGargalo;
   window.__editor = { abrirForm, aplicarForm, get kpis() { return S.res && S.res.kpis; }, get modelo() { return M; } };
+  window.__bpm = { render: renderBpm, aplicar: aplicarBpm };
 
   // ============================================================== eventos
   function iniciar() {
@@ -1537,6 +1587,7 @@
     document.querySelectorAll('#abas button').forEach(b => b.classList.toggle('on', b.dataset.aba === a));
     document.querySelectorAll('.aba').forEach(s => s.classList.toggle('on', s.id === 'aba-' + a));
     if (a === 'editor') desenharEditor();
+    if (a === 'bpm') renderBpm();
     if (a === 'fabrica') desenhar();
   }
   iniciar();
