@@ -1961,7 +1961,7 @@
 
 <div class="cards">
   <div class="card"><span class="lbl">horas/dia necessárias</span><b>${f1(c.hDia)} h</b><small>de ${f1(c.efetivas)} h efetivas</small></div>
-  <div class="card"><span class="lbl">carga de um turno</span><b style="color:${oc > 1 ? 'var(--verm)' : 'var(--verde)'}">${pc(oc)}</b><small>${falta > 0 ? 'faltam ' + f1(falta) + ' h por dia' : 'sobram ' + f1(-falta) + ' h por dia'}</small></div>
+  <div class="card"><span class="lbl">ocupação de 1 turno</span><b style="color:${oc > 1 ? 'var(--verm)' : 'var(--verde)'}">${pc(oc)}</b><small>${falta > 0 ? 'faltam ' + f1(falta) + ' h por dia' : 'sobram ' + f1(-falta) + ' h por dia'}</small></div>
   <div class="card"><span class="lbl">horas no mês</span><b>${f1(hMes)} h</b><small>${PK.dias_uteis} dias</small></div>
   <div class="card"><span class="lbl">capacidade do mês</span><b>${f1(c.efetivas * PK.dias_uteis)} h</b><small>${PK.dias_uteis} dias × ${f1(c.efetivas)} h</small></div>
   <div class="card"><span class="lbl">caixas e fardos por hora</span><b>${f1(c.cxH)} / ${f1(c.fdH)}</b><small>caixas/h e fardos/h em ${c.postos} postos</small></div>
