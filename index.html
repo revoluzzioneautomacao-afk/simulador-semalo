@@ -16,7 +16,7 @@
   h1{font-size:clamp(26px,5vw,40px);line-height:1.12;margin:0 0 12px;letter-spacing:.01em}
   h1 span{color:var(--ciano)}
   p.lead{color:var(--dim);font-size:16px;line-height:1.6;margin:0 0 34px;max-width:640px}
-  .cards{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}
   a.card{display:block;background:var(--card);border:1px solid var(--borda);border-radius:16px;padding:22px 22px 20px;
          text-decoration:none;color:var(--tx);transition:border-color .15s,transform .15s}
   a.card:hover{border-color:var(--ciano);transform:translateY(-2px)}
@@ -47,6 +47,11 @@
       <b>Calibração out/2026</b>
       <small>O mês fechado do Controle Industrial: o modelo reproduz 1.176 t de 1.182 t, dentro de 2% por linha.</small>
       <span class="seta">Abrir calibração →</span>
+    </a>
+    <a class="card" href="projecao_2027.html?aba=packing&pausa=1">
+      <b>Packing cebola</b>
+      <small>Onion, Jumbitos e Mais Kro: horas de equipe por dia no mês médio e no pico, com premissas editáveis e cenários de turno. 6,9 h/dia no médio cabem em um turno; as 9,0 h do pico, não.</small>
+      <span class="seta">Abrir packing →</span>
     </a>
   </div>
 
