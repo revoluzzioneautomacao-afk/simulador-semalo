@@ -1,6 +1,6 @@
 {
  "versao": 1,
- "titulo": "Packing cebola — Onion, Jumbitos e Mais Kro",
+ "titulo": "Packing cebola — Onion, Jumbitos Pizza e Mais Kro",
  "fonte": "Vendas do ERP (TGFCAB/TGFITE, TIPMOV=V, notas liberadas) · unidades comerciais (caixas/fardos)",
  "base_bpm": "Aba 'Base' da programação (matriz_aderencia): BPM = 3 pessoas, MAX = 4 pessoas; BPM em bolsas/minuto",
  "meses": [
@@ -78,37 +78,37 @@
    ]
   },
   {
-   "cod": 16002,
-   "nome": "JUMBITOS CEBOLA 55G X 10",
+   "cod": 16001,
+   "nome": "JUMBITOS PIZZA 55G X 10",
    "tipo": "FARDO",
    "bolsas": 10,
    "peso_kg": 0.55,
-   "bpm": 85,
-   "max": 85,
+   "bpm": 65,
+   "max": 65,
    "serie": [
     0.0,
     0.0,
     0.0,
     0.0,
-    8304.0,
-    10386.0,
-    15132.0,
-    15310.0,
-    17486.0,
-    17634.3,
-    19091.5,
-    17778.1,
-    20739.0,
-    21088.0,
-    21416.9,
-    24048.1,
-    24032.7,
-    24105.5,
-    27499.0,
-    19957.2,
-    26925.8,
-    23246.5,
-    28859.0
+    2610.0,
+    506.0,
+    14516.0,
+    16292.0,
+    16255.2,
+    12385.0,
+    17425.0,
+    17909.0,
+    22130.0,
+    4341.0,
+    25301.0,
+    17248.0,
+    24907.0,
+    27494.0,
+    23239.0,
+    24618.0,
+    22162.0,
+    25955.0,
+    23131.0
    ]
   },
   {
@@ -116,7 +116,7 @@
    "nome": "MAIS KRO BACON 200GX10",
    "tipo": "FARDO",
    "bolsas": 10,
-   "peso_kg": 2,
+   "peso_kg": 2.0,
    "bpm": 30,
    "max": 30,
    "serie": [
@@ -152,7 +152,7 @@
    "nome": "JUMBITOS CEBOLA 40X27",
    "tipo": "CAIXA",
    "bolsas": 27,
-   "peso_kg": 0.04,
+   "peso_kg": 1.08,
    "bpm": null,
    "max": null,
    "serie": [
@@ -185,8 +185,7 @@
  ],
  "notas": [
   "O 14758 (Jumbitos Cebola 40X27) vende mas não está na aba Base da programação: não tem BPM cadastrado, então fica fora da conta de horas.",
-  "Uma equipe atende os três SKUs em sequência; o gargalo é gente, não máquina.",
-  "A coluna MAX do cadastro é de 4 pessoas: a 5ª pessoa não tem ganho de ritmo medido."
+  "Uma equipe atende os três SKUs em sequência; o gargalo é gente, não máquina."
  ],
- "atualizado_em": "2026-12-07T09:57:08-04:00"
+ "atualizado_em": "2026-12-07T10:40:14-04:00"
 }
