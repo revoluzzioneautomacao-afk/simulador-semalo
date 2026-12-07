@@ -1861,11 +1861,12 @@
   // ============================================================== packing cebola
   const PACK = JSON.parse($('dados-packing').textContent);
   const PK = Object.assign(clone(PACK.premissas),
-    { seg_por_caixa: PACK.manual.seg_por_caixa, seg_por_fardo: PACK.manual.seg_por_fardo });
+    { seg_por_caixa: PACK.manual.seg_por_caixa, seg_por_fardo: PACK.manual.seg_por_fardo, vol: {} });
+  PACK.skus.forEach(s => { PK.vol[s.cod] = Math.round(s.serie.slice(-12).reduce((a, b) => a + b, 0) / 12); });
   window.__packing = { render: renderPacking, conta: packingConta, get premissas() { return PK; } };
 
-  /** conta do packing: horas de equipe = volume do dia ÷ ritmo efetivo
-   *  ritmo efetivo = menor entre o cadastro (BPM/MAX) e a caixaria manual (1 caixa/55 s, 1 fardo/74 s por pessoa) */
+  /** conta do packing: um mês de venda média, ritmo pela caixaria manual
+   *  (1 caixa a cada 55 s e 1 fardo a cada 74 s por pessoa). O cadastro (BPM/MAX) fica como referência. */
   function packingConta(p) {
     const efetivas = p.jornada_h - p.paradas_h;
     const MAN = { seg_por_caixa: p.seg_por_caixa || PACK.manual.seg_por_caixa,
@@ -1874,35 +1875,31 @@
     const fdH = p.pessoas * 3600 / MAN.seg_por_fardo * p.eficiencia;
     const skus = PACK.skus.map(s => {
       const seg = s.tipo === 'FARDO' ? MAN.seg_por_fardo : MAN.seg_por_caixa;
-      const ritmoBpm = s.max / s.bolsas * 60 * p.eficiencia;        // cadastro: unidades comerciais por hora
-      const ritmoManual = p.pessoas * 3600 / seg * p.eficiencia;    // caixaria manual: idem
-      const manualManda = ritmoManual < ritmoBpm;
-      const ritmo = Math.min(ritmoBpm, ritmoManual);
-      const kg_h = ritmo * s.peso_kg;
+      const ritmo = p.pessoas * 3600 / seg * p.eficiencia;        // caixaria manual: un/h
+      const ritmoCad = s.max / s.bolsas * 60 * p.eficiencia;      // cadastro: referência
       const serie = s.serie.slice(-12);
       const media = serie.reduce((a, b) => a + b, 0) / serie.length;
-      const pico = Math.max.apply(null, serie);
-      const vdMed = media / p.dias_uteis, vdPico = pico / p.dias_uteis;
-      return { s, seg, ritmoBpm, ritmoManual, manualManda, ritmo, kg_h, media, pico, vdMed, vdPico,
-               hMed: vdMed / ritmo, hPico: vdPico / ritmo };
+      const vol = (p.vol && p.vol[s.cod] != null) ? +p.vol[s.cod] : media;
+      const dia = vol / p.dias_uteis;
+      const hDia = dia / ritmo;
+      return { s, seg, ritmo, ritmoCad, media, vol, dia, hDia, hMes: hDia * p.dias_uteis, kg_h: ritmo * s.peso_kg };
     });
-    const hMed = skus.reduce((a, x) => a + x.hMed, 0);
-    const hPico = skus.reduce((a, x) => a + x.hPico, 0);
-    const volMed = skus.reduce((a, x) => a + x.vdMed, 0);
+    const hDia = skus.reduce((a, x) => a + x.hDia, 0);
+    const volMes = skus.reduce((a, x) => a + x.vol, 0);
     const cen = [
       { nome: '1 turno de ' + f1(p.jornada_h) + ' h', turnos: 1, extra: 0, pessoas: p.pessoas },
       { nome: '1 turno + ' + f1(p.hora_extra_h) + ' h extra', turnos: 1, extra: p.hora_extra_h, pessoas: p.pessoas },
       { nome: '2 turnos de ' + f1(p.jornada_h) + ' h', turnos: 2, extra: 0, pessoas: p.pessoas },
-      { nome: '1 turno com ' + (p.pessoas + 1) + ' pessoas*', turnos: 1, extra: 0, pessoas: p.pessoas + 1, sem_ganho: true }
+      { nome: '1 turno com ' + (p.pessoas + 1) + ' pessoas', turnos: 1, extra: 0, pessoas: p.pessoas + 1 }
     ].map(k => Object.assign(k, { horas: k.turnos * efetivas + k.extra }));
-    return { efetivas, skus, hMed, hPico, volMed, cen, cxH, fdH, MAN };
+    return { efetivas, skus, hDia, volMes, cen, cxH, fdH, MAN };
   }
 
-  /** menor número de pessoas que faz o dia caber nas horas efetivas do turno; null se o teto do cadastro não permite */
-  function pessoasPara(p, alvo) {
+  /** menor número de pessoas que faz o mês médio caber nas horas efetivas de um turno */
+  function pessoasPara(p) {
     const efetivas = p.jornada_h - p.paradas_h;
-    for (let n = 1; n <= 40; n++) {
-      if (packingConta(Object.assign({}, p, { pessoas: n }))[alvo] <= efetivas) return n;
+    for (let n = 1; n <= 60; n++) {
+      if (packingConta(Object.assign({}, p, { pessoas: n })).hDia <= efetivas) return n;
     }
     return null;
   }
@@ -1911,24 +1908,21 @@
     const c = packingConta(PK);
     const campo = (id, rot, val, passo, dica) =>
       `<span class="pk-campo"><span class="pk-rot">${rot}</span><input type="number" id="${id}" value="${val}" step="${passo}" title="${dica}" style="width:92px"></span>`;
-    const lento = c.skus.map(x => ({ x, razao: (x.hMed / c.hMed) / (x.vdMed / c.volMed) }))
-      .sort((a, b) => b.razao - a.razao)[0];
 
     const linhas = c.skus.map(x => `<tr>
       <td class="t">${esc(x.s.nome)}<br><span class="dim">${x.s.cod} · ${x.s.tipo} · ${x.s.bolsas} bolsas</span></td>
-      <td>${f0(x.ritmoBpm)}</td><td>${f0(x.ritmoManual)}</td>
-      <td><b>${f0(x.ritmo)}</b></td>
-      <td class="t"><span class="tag" style="background:${x.manualManda ? 'rgba(242,201,76,.15)' : 'rgba(97,217,255,.12)'};color:${x.manualManda ? 'var(--amar)' : 'var(--ciano)'}">${x.manualManda ? 'caixaria manual' : 'cadastro'}</span></td>
+      <td><input type="number" id="pk-vol-${x.s.cod}" value="${Math.round(x.vol)}" step="1" style="width:104px;text-align:right"></td>
+      <td class="dim">${f0(x.media)}</td>
+      <td>${f0(x.ritmo)}</td>
+      <td class="dim">${f0(x.ritmoCad)}</td>
       <td>${f0(x.kg_h)}</td>
-      <td>${f0(x.vdMed)}</td><td>${f1(x.hMed)} h</td>
-      <td>${f0(x.vdPico)}</td><td>${f1(x.hPico)} h</td></tr>`).join('');
+      <td>${f0(x.dia)}</td><td><b>${f1(x.hDia)} h</b></td><td>${f1(x.hMes)} h</td></tr>`).join('');
 
     const cen = c.cen.map(k => {
-      const sm = c.hMed <= k.horas, sp = c.hPico <= k.horas;
-      const tag = ok => `<span class="tag" style="background:${ok ? 'rgba(61,214,140,.15)' : 'rgba(228,87,46,.15)'};color:${ok ? 'var(--verde)' : 'var(--verm)'}">${ok ? 'cabe' : 'não cabe'}</span>`;
+      const cabe = c.hDia <= k.horas;
+      const tag = `<span class="tag" style="background:${cabe ? 'rgba(61,214,140,.15)' : 'rgba(228,87,46,.15)'};color:${cabe ? 'var(--verde)' : 'var(--verm)'}">${cabe ? 'cabe' : 'não cabe'}</span>`;
       return `<tr><td class="t">${esc(k.nome)}</td><td>${k.turnos}</td><td>${k.pessoas}</td>
-        <td>${f1(k.horas)} h</td><td>${f1(c.hMed)} h</td><td>${f1(c.hPico)} h</td>
-        <td>${tag(sm)}</td><td>${tag(sp)}</td></tr>`;
+        <td>${f1(k.horas)} h</td><td>${f1(c.hDia)} h</td><td>${tag}</td></tr>`;
     }).join('');
 
     const hist = PACK.meses.map((m, i) => {
@@ -1937,15 +1931,15 @@
       return `<tr><td class="t">${m}</td>${cel}<td><b>${f0(tot)}</b></td></tr>`;
     }).join('');
 
-    const ocMed = c.hMed / c.efetivas, ocPico = c.hPico / c.efetivas;
-    const sobra = c.efetivas - c.hPico;
-    const hTetoPico = c.skus.reduce((a, x) => a + x.vdPico / x.ritmoBpm, 0);
-    const nMed = pessoasPara(PK, 'hMed'), nPico = pessoasPara(PK, 'hPico');
+    const oc = c.hDia / c.efetivas;
+    const falta = c.hDia - c.efetivas;
+    const hMes = c.hDia * PK.dias_uteis;
+    const nPessoas = pessoasPara(PK);
 
     $('pack').innerHTML = `
 <div class="panel">
-  <div class="ptitle"><span>Packing cebola — Onion, Jumbitos e Mais Kro</span><span>BPM 3 pessoas · MAX 4 pessoas</span></div>
-  <div class="nota" style="margin-bottom:10px">${esc(PACK.fonte)} · média e pico dos últimos 12 meses. Uma equipe atende os três SKUs em sequência: a hora é da equipe, não da máquina. Ritmo de ${PK.pessoas} pessoas pela coluna MAX do cadastro.</div>
+  <div class="ptitle"><span>Packing cebola — Onion, Jumbitos e Mais Kro</span><span>um mês de venda média</span></div>
+  <div class="nota" style="margin-bottom:10px">${esc(PACK.fonte)}. A conta usa a média dos últimos 12 meses em ${PK.dias_uteis} dias úteis, ou o volume que você digitar na tabela. Uma equipe atende os três SKUs em sequência.</div>
   <div class="barra">
     ${campo('pk-pessoas', 'pessoas na equipe', PK.pessoas, 1, 'equipe de embalagem')}
     ${campo('pk-jornada', 'jornada (h)', PK.jornada_h, 0.5, 'relógio do turno')}
@@ -1956,35 +1950,33 @@
     ${campo('pk-segfd', 's por fardo', PK.seg_por_fardo, 1, 'caixaria manual, por pessoa')}
     ${campo('pk-extra', 'hora extra (h)', PK.hora_extra_h, 0.5, 'cenário 1 turno + extra')}
   </div>
-  <div class="nota">Ritmo de cadastro: coluna MAX para ${PK.pessoas} pessoas (BPM é a taxa de 3). Caixaria manual: cada pessoa fecha 1 caixa a cada ${PK.seg_por_caixa} s e 1 fardo a cada ${PK.seg_por_fardo} s. O ritmo efetivo é o menor dos dois. Eficiência multiplica ambos; não altera a jornada.</div>
+  <div class="nota">Caixaria manual: cada pessoa fecha 1 caixa a cada ${PK.seg_por_caixa} s e 1 fardo a cada ${PK.seg_por_fardo} s, com ${PK.pessoas} pessoas. O BPM/MAX do cadastro aparece só como referência. Eficiência multiplica o ritmo manual.</div>
 </div>
 
 <div class="cards">
-  <div class="card"><span class="lbl">horas/dia no mês médio</span><b>${f1(c.hMed)} h</b><small>de ${f1(c.efetivas)} h efetivas</small></div>
-  <div class="card"><span class="lbl">horas/dia no pico</span><b style="color:${ocPico > 1 ? 'var(--verm)' : 'var(--verde)'}">${f1(c.hPico)} h</b><small>${sobra >= 0 ? 'sobram ' + f1(sobra) : 'faltam ' + f1(-sobra)} h por dia</small></div>
-  <div class="card"><span class="lbl">carga média (1 turno)</span><b>${pc(ocMed)}</b><small>${f1(c.hMed * PK.dias_uteis)} h/mês</small></div>
-  <div class="card"><span class="lbl">carga no pico (1 turno)</span><b style="color:${ocPico > 1 ? 'var(--verm)' : 'var(--verde)'}">${pc(ocPico)}</b><small>${f1(c.hPico * PK.dias_uteis)} h/mês</small></div>
+  <div class="card"><span class="lbl">horas/dia necessárias</span><b>${f1(c.hDia)} h</b><small>de ${f1(c.efetivas)} h efetivas</small></div>
+  <div class="card"><span class="lbl">carga de um turno</span><b style="color:${oc > 1 ? 'var(--verm)' : 'var(--verde)'}">${pc(oc)}</b><small>${falta > 0 ? 'faltam ' + f1(falta) + ' h por dia' : 'sobram ' + f1(-falta) + ' h por dia'}</small></div>
+  <div class="card"><span class="lbl">horas no mês</span><b>${f1(hMes)} h</b><small>${PK.dias_uteis} dias</small></div>
   <div class="card"><span class="lbl">capacidade do mês</span><b>${f1(c.efetivas * PK.dias_uteis)} h</b><small>${PK.dias_uteis} dias × ${f1(c.efetivas)} h</small></div>
+  <div class="card"><span class="lbl">caixas e fardos por hora</span><b>${f1(c.cxH)} / ${f1(c.fdH)}</b><small>caixas/h e fardos/h com ${PK.pessoas} pessoas</small></div>
 </div>
 
 <div class="panel">
-  <div class="ptitle"><span>Volume e horas por SKU</span><span>venda média e pico ÷ ${PK.dias_uteis} dias úteis</span></div>
-  <div class="nota" style="margin-bottom:8px">Equipe de ${PK.pessoas} pessoas na caixaria manual: <b>${f1(c.cxH)} caixas/h</b> e <b>${f1(c.fdH)} fardos/h</b>. A coluna "cadastro" é o BPM/MAX do SKU; a efetiva é a menor das duas.</div>
+  <div class="ptitle"><span>Volume e horas por SKU</span><span>digite o volume do mês em caixas ou fardos</span></div>
   <div class="rolar"><table>
-    <tr><th>SKU</th><th>Cadastro (un/h)</th><th>Manual (un/h)</th><th>Efetivo (un/h)</th><th>Quem limita</th><th>Ritmo (kg/h)</th><th>Venda média/dia</th><th>Horas/dia (média)</th><th>Venda pico/dia</th><th>Horas/dia (pico)</th></tr>
+    <tr><th>SKU</th><th>Volume do mês</th><th>Média 12 m</th><th>Ritmo manual (un/h)</th><th>Cadastro (ref.)</th><th>Ritmo (kg/h)</th><th>Venda/dia</th><th>Horas/dia</th><th>Horas/mês</th></tr>
     ${linhas}
-    <tr><td class="t"><b>Total</b></td><td></td><td></td><td></td><td></td><td></td><td><b>${f0(c.volMed)}</b></td><td><b>${f1(c.hMed)} h</b></td><td></td><td><b>${f1(c.hPico)} h</b></td></tr>
+    <tr><td class="t"><b>Total</b></td><td><b>${f0(c.volMes)}</b></td><td></td><td></td><td></td><td></td><td></td><td><b>${f1(c.hDia)} h</b></td><td><b>${f1(hMes)} h</b></td></tr>
   </table></div>
-  <div class="nota" style="margin-top:8px">${PACK.fora_da_conta.map(s => esc(s.nome + ' (' + s.cod + ')') + ': média ' + f0(s.serie.slice(-12).reduce((a, b) => a + b, 0) / 12) + ' e pico ' + f0(Math.max.apply(null, s.serie.slice(-12))) + ' por mês, fora da conta de horas porque não tem BPM cadastrado.').join(' ')}</div>
+  <div class="nota" style="margin-top:8px">${PACK.fora_da_conta.map(s => esc(s.nome + ' (' + s.cod + ')') + ': média ' + f0(s.serie.slice(-12).reduce((a, b) => a + b, 0) / 12) + ' por mês, fora da conta porque não tem BPM cadastrado.').join(' ')}</div>
 </div>
 
 <div class="panel">
   <div class="ptitle"><span>Cenários — cabe ou não cabe</span><span>horas efetivas = (jornada − paradas) × turnos + extra</span></div>
   <div class="rolar"><table>
-    <tr><th>Cenário</th><th>Turnos</th><th>Pessoas</th><th>Horas efetivas/dia</th><th>Mês médio</th><th>Pico</th><th>Cabe no médio?</th><th>Cabe no pico?</th></tr>
+    <tr><th>Cenário</th><th>Turnos</th><th>Pessoas</th><th>Horas efetivas/dia</th><th>Horas/dia necessárias</th><th>Cabe?</th></tr>
     ${cen}
   </table></div>
-  <div class="nota" style="margin-top:8px">* A 5ª pessoa ganha ritmo na caixaria manual, mas não no cadastro: a coluna MAX é medida com 4 pessoas. Por isso o cenário só melhora até o limite do BPM.</div>
 </div>
 
 <div class="panel">
@@ -1998,15 +1990,11 @@
 <div class="panel">
   <div class="ptitle"><span>Leitura</span></div>
   <div class="nota" style="font-size:13px;line-height:1.7">
-    • No mês médio as três linhas somam <b>${f1(c.hMed)} h</b> de equipe por dia: ${c.hMed <= c.efetivas
-      ? `cabe em um turno de ${f1(c.efetivas)} h efetivas, com ${pc(ocMed)} de ocupação.`
-      : `não cabe em um turno de ${f1(c.efetivas)} h efetivas, faltam ${f1(c.hMed - c.efetivas)} h por dia.`}<br>
-    • No pico somam <b>${f1(c.hPico)} h/dia</b>: ${c.hPico <= c.efetivas
-      ? `cabem nas ${f1(c.efetivas)} h, com ${pc(ocPico)} de ocupação.`
-      : `faltam ${f1(c.hPico - c.efetivas)} h por dia, que viram hora extra ou um segundo turno parcial.`}<br>
-    • Para caber em um turno: ${nMed ? `<b>${nMed} pessoas</b> no mês médio` : 'nem com 40 pessoas no mês médio'}; ${nPico ? `<b>${nPico} pessoas</b> no pico` : `no pico não cabe nem com mais gente, porque o teto do cadastro já pede ${f1(hTetoPico)} h/dia`}.<br>
-    • O SKU mais lento é <b>${esc(lento.x.s.nome)}</b>: ${pc(lento.x.hMed / c.hMed)} das horas com ${pc(lento.x.vdMed / c.volMed)} do volume.<br>
-    • Quem limita cada SKU: ${c.skus.filter(x => x.manualManda).map(x => `${esc(x.s.nome)} (caixaria manual)`).concat(c.skus.filter(x => !x.manualManda).map(x => `${esc(x.s.nome)} (cadastro)`)).join(', ')}. Com a caixaria manual de ${PK.seg_por_caixa} s por caixa e ${PK.seg_por_fardo} s por fardo, a equipe de ${PK.pessoas} faz ${f1(c.cxH)} caixas/h e ${f1(c.fdH)} fardos/h.<br>
+    • Com ${PK.pessoas} pessoas a caixaria manual faz <b>${f1(c.cxH)} caixas/h</b> e <b>${f1(c.fdH)} fardos/h</b>.<br>
+    • O volume do mês (${f0(c.volMes)} unidades) pede <b>${f1(c.hDia)} h por dia</b> e <b>${f1(hMes)} h no mês</b>: ${c.hDia <= c.efetivas
+      ? `cabe em um turno de ${f1(c.efetivas)} h efetivas, com ${pc(oc)} de carga.`
+      : `não cabe em um turno de ${f1(c.efetivas)} h efetivas, faltam ${f1(falta)} h por dia.`}<br>
+    • ${nPessoas ? `Para caber em um turno seriam <b>${nPessoas} pessoas</b>.` : 'Não cabe em um turno nem aumentando a equipe.'}<br>
     • O gargalo é <b>gente, não máquina</b>: o limite é a hora da equipe de ${PK.pessoas} pessoas.
   </div>
 </div>`;
@@ -2024,6 +2012,14 @@
         if (k === 'extra') PK.hora_extra_h = Math.max(0, v);
         if (k === 'segcx') PK.seg_por_caixa = Math.max(1, v);
         if (k === 'segfd') PK.seg_por_fardo = Math.max(1, v);
+        renderPacking();
+      };
+    });
+    PACK.skus.forEach(s => {
+      const el = $('pk-vol-' + s.cod);
+      if (!el) return;
+      el.onchange = () => {
+        PK.vol[s.cod] = Math.max(0, +el.value || 0);
         renderPacking();
       };
     });
